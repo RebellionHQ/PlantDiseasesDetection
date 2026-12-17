@@ -117,31 +117,6 @@ History is stored locally:
 
 ---
 
-## Project Structure
-
-```text
-.
-├── gui/
-│   ├── main.py           # Flet UI and user flows
-│   ├── classifier.py     # image loading and model wrapper
-│   ├── image_quality.py  # resolution, brightness, and sharpness checks
-│   ├── history.py        # local analysis history
-│   └── requirements.txt  # app dependencies
-│
-├── model/
-│   ├── model.py          # MobileNetV2 architecture and weight loading
-│   ├── model_api.py      # inference: class, confidence, Top-3
-│   ├── dataset.py        # dataset loading and augmentations
-│   ├── train.py          # training and fine-tuning
-│   └── weights/
-│       └── model.pth     # trained weights
-│
-├── README.md             # English documentation
-└── README.ru.md          # Russian documentation
-```
-
----
-
 ## Model
 
 | Parameter | Value |
@@ -191,22 +166,3 @@ python model/train.py \
     --lr 0.001 \
     --fine-tune-lr 0.00005
 ```
-
-The script trains the head, fine-tunes the full network, and saves the best weights to `model/weights/model.pth`. For Google Colab, copy the code and dataset to the VM first so training does not read from Drive.
-
----
-
-## Technologies
-
-- [Flet](https://flet.dev/) — cross-platform UI in Python
-- [PyTorch](https://pytorch.org/) and [torchvision](https://pytorch.org/vision/) — training and inference
-- [Pillow](https://python-pillow.org/) — image processing
-- [NumPy](https://numpy.org/) — brightness and sharpness analysis
-- [flet-camera](https://pypi.org/project/flet-camera/) — camera access
-
----
-
-<p align="center">
-  Brest State Technical University · Department of Intelligent Information Technologies<br>
-  Group AI-26 (ИИ-26) · D. A. Rubtsov and M. A. Pilipuk · 2026
-</p>

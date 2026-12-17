@@ -1,10 +1,18 @@
 import asyncio
 import base64
+import os
 from datetime import datetime
 
 import flet as ft
 
-from classifier import confidence_color, is_healthy, load_image, predict, to_jpeg
+from classifier import (
+    class_names,
+    confidence_color,
+    load_image,
+    predict,
+    split_label,
+    to_jpeg,
+)
 from history import History
 from image_quality import assess_image
 
@@ -24,25 +32,20 @@ AMBER_SOFT = "#FFF2E0"
 
 MAX_WIDTH = 460
 
-# (name, number of diseases besides "healthy", has a "healthy" class)
-SUPPORTED_PLANTS = [
-    ("Apple", 3, True),
-    ("Blueberry", 0, True),
-    ("Cherry", 1, True),
-    ("Corn", 3, True),
-    ("Grape", 3, True),
-    ("Orange", 1, False),
-    ("Peach", 1, True),
-    ("Pepper, bell", 1, True),
-    ("Potato", 2, True),
-    ("Raspberry", 0, True),
-    ("Soybean", 0, True),
-    ("Squash", 1, False),
-    ("Strawberry", 1, True),
-    ("Tomato", 9, True),
-]
 
-DISEASE_COUNT = sum(item[1] for item in SUPPORTED_PLANTS)
+def plant_summary(labels) -> tuple[list[tuple[str, int]], int, dict[str, list[str]]]:
+    diseases: dict[str, list[str]] = {}
+    for label in labels:
+        if "___" not in label:
+            continue
+        plant, disease = split_label(label)
+        if disease.strip().lower() == "healthy":
+            continue
+        diseases.setdefault(plant, []).append(disease)
+    for values in diseases.values():
+        values.sort()
+    plants = sorted((plant, len(values)) for plant, values in diseases.items())
+    return plants, sum(len(values) for values in diseases.values()), diseases
 
 
 def image_src(data: bytes) -> str:
@@ -83,6 +86,11 @@ class PlantApp:
     def __init__(self, page: ft.Page):
         self.page = page
         self.history = History()
+        try:
+            labels = class_names()
+        except Exception:
+            labels = ()
+        self.plants, self.disease_count, self.diseases = plant_summary(labels)
         self.picker = ft.FilePicker()
         self.scan = None
         self.analyzing = False
@@ -161,12 +169,16 @@ class PlantApp:
             )
         elif self.tab == 2:
             title = "Plants & help"
-            subtitle = f"{len(SUPPORTED_PLANTS)} plants · {DISEASE_COUNT} diseases"
+            subtitle = (
+                f"{len(self.plants)} plants · {self.disease_count} diseases"
+                if self.plants
+                else "Model classes unavailable"
+            )
             icon = ft.Icons.ECO
             trailing = ft.Container(width=44)
         else:
             title = "Plant Doctor"
-            subtitle = "Scan a leaf to detect diseases"
+            subtitle = "Scan a leaf or plant to detect diseases"
             icon = ft.Icons.ECO
             trailing = ft.IconButton(
                 ft.Icons.HELP_OUTLINE,
@@ -224,7 +236,7 @@ class PlantApp:
                     ft.Row(
                         controls=[
                             ft.Text(
-                                "Use a clear photo of a single leaf in daylight.",
+                                "Use a clear photo of a leaf or plant in daylight.",
                                 size=11,
                                 color=MUTED,
                                 expand=True,
@@ -455,11 +467,11 @@ class PlantApp:
         return self._result_card(self.scan["result"])
 
     def _result_card(self, result: dict):
-        healthy = is_healthy(result["disease"])
-        accent = GREEN if healthy else confidence_color(result["confidence"])
-        badge_bg = GREEN_SOFT if healthy else AMBER_SOFT
-        badge_color = GREEN if healthy else "#C77700"
-        badge_text = "Healthy" if healthy else "Disease detected"
+        low = result.get("low_confidence", False)
+        accent = "#B23A2E" if low else confidence_color(result["confidence"])
+        badge_bg = "#FBEDEC" if low else AMBER_SOFT
+        badge_color = "#B23A2E" if low else "#C77700"
+        badge_text = "Low confidence" if low else "Disease detected"
         confidence = result["confidence"]
 
         rows = []
@@ -607,11 +619,11 @@ class PlantApp:
         )
 
     def _history_item(self, entry: dict):
-        healthy = is_healthy(entry.get("disease", ""))
+        confidence = float(entry.get("confidence", 0))
         accent = (
-            GREEN
-            if healthy
-            else confidence_color(float(entry.get("confidence", 0)))
+            "#B23A2E"
+            if entry.get("low_confidence", False)
+            else confidence_color(confidence)
         )
         source_icon = (
             ft.Icons.CAMERA_ALT if entry.get("source") == "Camera" else ft.Icons.PHOTO_LIBRARY
@@ -684,9 +696,37 @@ class PlantApp:
         )
 
     def _help_body(self):
+        if not self.plants:
+            return ft.Container(
+                expand=True,
+                padding=32,
+                alignment=ft.Alignment.CENTER,
+                content=ft.Column(
+                    controls=[
+                        ft.Icon(ft.Icons.ECO, color="#B9CDBE", size=52),
+                        ft.Text(
+                            "No model classes",
+                            size=16,
+                            weight=ft.FontWeight.W_600,
+                            color=INK,
+                        ),
+                        ft.Text(
+                            "Train the model and place the weights in "
+                            "model/weights/model.pth.",
+                            size=12,
+                            color=MUTED,
+                            text_align=ft.TextAlign.CENTER,
+                        ),
+                    ],
+                    spacing=8,
+                    tight=True,
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            )
+
         plant_rows = []
-        for index in range(0, len(SUPPORTED_PLANTS), 2):
-            pair = SUPPORTED_PLANTS[index : index + 2]
+        for index in range(0, len(self.plants), 2):
+            pair = self.plants[index : index + 2]
             cards = [self._plant_card(item) for item in pair]
             if len(cards) == 1:
                 cards.append(ft.Container(expand=True))
@@ -722,9 +762,8 @@ class PlantApp:
                             ),
                             ft.Text(
                                 "The model recognizes "
-                                f"{len(SUPPORTED_PLANTS)} plants and {DISEASE_COUNT} "
-                                "leaf diseases, and can also tell when a leaf looks "
-                                "healthy.",
+                                f"{len(self.plants)} plants and {self.disease_count} "
+                                "leaf diseases.",
                                 size=12,
                                 color=INK,
                             ),
@@ -757,8 +796,7 @@ class PlantApp:
                             ),
                             ft.Text(
                                 "Only these plants are recognized — photos of other "
-                                "plants may be misclassified. A photo without a leaf is "
-                                "detected as \"Background\".\n\n"
+                                "plants may be misclassified.\n\n"
                                 "The camera works in a browser over localhost or HTTPS, "
                                 "and in the mobile app. If it does not start, use "
                                 "Gallery — it gives the same result.",
@@ -778,13 +816,8 @@ class PlantApp:
         )
 
     def _plant_card(self, plant):
-        name, diseases, healthy = plant
-        if diseases == 0:
-            subtitle = "Healthy check"
-        else:
-            subtitle = f"{diseases} disease" + ("" if diseases == 1 else "s")
-            if healthy:
-                subtitle += " + healthy"
+        name, diseases = plant
+        subtitle = f"{diseases} disease" + ("" if diseases == 1 else "s")
 
         return ft.Container(
             expand=True,
@@ -792,6 +825,9 @@ class PlantApp:
             border_radius=16,
             bgcolor=WHITE,
             border=ft.Border.all(1, LINE),
+            ink=True,
+            tooltip="Show diseases",
+            on_click=lambda _event, item=name: self._open_plant_dialog(item),
             content=ft.Row(
                 controls=[
                     ft.Container(
@@ -829,6 +865,67 @@ class PlantApp:
                 spacing=10,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
+        )
+
+    def _open_plant_dialog(self, name: str):
+        diseases = self.diseases.get(name, [])
+        rows = []
+        for disease in diseases:
+            rows.append(
+                ft.Row(
+                    controls=[
+                        ft.Container(
+                            width=6,
+                            height=6,
+                            border_radius=3,
+                            bgcolor=GREEN,
+                        ),
+                        ft.Text(disease, size=13, color=INK, expand=True),
+                    ],
+                    spacing=10,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                )
+            )
+
+        title = f"{len(diseases)} disease" + ("" if len(diseases) == 1 else "s")
+        self.page.show_dialog(
+            ft.AlertDialog(
+                title=ft.Row(
+                    controls=[
+                        ft.Icon(ft.Icons.ECO, color=GREEN, size=20),
+                        ft.Text(
+                            name,
+                            size=16,
+                            weight=ft.FontWeight.W_600,
+                            color=INK,
+                            expand=True,
+                        ),
+                    ],
+                    spacing=8,
+                ),
+                content=ft.Column(
+                    controls=[
+                        ft.Text(title, size=12, color=MUTED),
+                        ft.Container(
+                            width=320,
+                            height=min(360, 48 + 30 * len(diseases)),
+                            content=ft.ListView(
+                                controls=rows,
+                                spacing=8,
+                                expand=True,
+                            ),
+                        ),
+                    ],
+                    spacing=10,
+                    tight=True,
+                ),
+                actions=[
+                    ft.TextButton(
+                        "Close",
+                        on_click=lambda _event: self.page.pop_dialog(),
+                    )
+                ],
+            )
         )
 
     def _tips_card(self):
@@ -870,8 +967,8 @@ class PlantApp:
                 controls=[
                     tip(
                         ft.Icons.CENTER_FOCUS_STRONG,
-                        "One leaf per photo",
-                        "Fill most of the frame with a single leaf.",
+                        "One plant per photo",
+                        "Frame a single leaf or plant.",
                     ),
                     tip(
                         ft.Icons.WB_SUNNY_OUTLINED,
@@ -879,9 +976,9 @@ class PlantApp:
                         "Daylight, no harsh shadows or flash glare.",
                     ),
                     tip(
-                        ft.Icons.LANDSCAPE_OUTLINED,
-                        "Plain background",
-                        "A table, paper or the sky works best.",
+                        ft.Icons.LOCAL_FLORIST,
+                        "Show the symptoms",
+                        "Keep damaged spots in focus and unobstructed.",
                     ),
                     tip(
                         ft.Icons.HD_OUTLINED,
@@ -900,6 +997,7 @@ class PlantApp:
                 "plant": entry.get("plant", ""),
                 "disease": entry.get("disease", ""),
                 "confidence": float(entry.get("confidence", 0)),
+                "low_confidence": entry.get("low_confidence", False),
                 "top": entry.get("top") or [],
             },
             "error": None,
@@ -934,25 +1032,31 @@ class PlantApp:
             ft.PagePlatform.IOS,
         )
 
-    def _insecure_web_hint(self) -> str:
+    def _insecure_web_url(self) -> bool:
         if not self.page.web:
-            return ""
+            return False
         url = (self.page.url or "").lower()
         if not url.startswith("http://"):
-            return ""
-        if url.startswith(("http://localhost", "http://127.0.0.1")):
+            return False
+        return not url.startswith(("http://localhost", "http://127.0.0.1"))
+
+    def _insecure_web_hint(self) -> str:
+        if not self._insecure_web_url():
             return ""
         return (
-            "Browsers block the camera on a plain HTTP address. Open the app via "
-            "http://localhost or over HTTPS, or use Gallery instead."
+            "Camera access needs HTTPS or localhost. A plain HTTP address on a "
+            "local network is not a secure context, so browsers block the camera. "
+            "Open the app over HTTPS (for example through a tunnel) or on "
+            "localhost, or use Gallery instead."
         )
 
     def _camera_error_hint(self, error: Exception) -> str:
         text = str(error).lower()
         if any(word in text for word in ("permission", "notallowed", "denied")):
             return (
-                "Camera access is blocked. Click the camera icon in the browser "
-                "address bar, allow access, then try again."
+                "Camera access is blocked. Allow it in the browser site controls "
+                "and in the operating system privacy settings, then reload the "
+                "page and try again."
             )
         return self._insecure_web_hint()
 
@@ -1005,6 +1109,9 @@ class PlantApp:
                 "the same result."
             )
             return
+        if self._insecure_web_url():
+            self._camera_dialog(self._insecure_web_hint())
+            return
         if self.camera is not None:
             return
 
@@ -1048,12 +1155,14 @@ class PlantApp:
                 ),
                 cameras[0],
             )
-            await self.camera.initialize(
-                description=back,
-                resolution_preset=fc.ResolutionPreset.HIGH,
-                enable_audio=False,
-                image_format_group=fc.ImageFormatGroup.JPEG,
-            )
+            options = {
+                "description": back,
+                "resolution_preset": fc.ResolutionPreset.HIGH,
+                "enable_audio": False,
+            }
+            if not self.page.web:
+                options["image_format_group"] = fc.ImageFormatGroup.JPEG
+            await self.camera.initialize(**options)
             if self.camera is None:
                 return
             if not self.page.web:
@@ -1070,7 +1179,7 @@ class PlantApp:
         if self.camera_shutter is not None:
             self.camera_shutter.disabled = False
         if self.camera_status is not None:
-            self.camera_status.value = "Frame a single leaf"
+            self.camera_status.value = "Frame a leaf or plant"
         self.page.update()
 
     def _close_camera(self, _event=None):
@@ -1174,7 +1283,7 @@ class PlantApp:
             disabled=not self.camera_ready,
         )
         self.camera_status = ft.Text(
-            "Frame a single leaf" if self.camera_ready else "Starting camera...",
+            "Frame a leaf or plant" if self.camera_ready else "Starting camera...",
             size=12,
             color=MUTED,
         )
@@ -1246,7 +1355,6 @@ class PlantApp:
         try:
             report = assess_image(image)
         except Exception:
-            # A failed quality check must never block a valid photo.
             report = None
 
         if report is not None and not report.ok:
@@ -1297,7 +1405,7 @@ class PlantApp:
                         ),
                         *issue_rows,
                         ft.Text(
-                            "For best results, use good light and keep the leaf "
+                            "For best results, use good light and keep the plant "
                             "in focus.",
                             size=11,
                             color=MUTED,
@@ -1348,11 +1456,9 @@ def main(page: ft.Page):
 
 
 if __name__ == "__main__":
-    # Serve the app on localhost and open it in the browser. The live camera
-    # is not available in Flet's native desktop window, but works on localhost.
     ft.run(
         main,
         view=ft.AppView.WEB_BROWSER,
-        host="127.0.0.1",
-        port=8550,
+        host=os.environ.get("PLANT_HOST", "0.0.0.0"),
+        port=int(os.environ.get("PLANT_PORT", "8550")),
     )

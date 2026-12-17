@@ -1,12 +1,11 @@
 import torch
 import torch.nn as nn
-from torchvision.models import mobilenet_v2, MobileNet_V2_Weights
+from torchvision.models import MobileNet_V2_Weights, mobilenet_v2
 
-def get_model(classes=10, pretrained=True):
-    if pretrained:
-        weights = MobileNet_V2_Weights.DEFAULT
-        model = mobilenet_v2(weights=weights)
-    else: model = mobilenet_v2(weights=None)
+
+def get_model(classes: int = 10, pretrained: bool = True):
+    weights = MobileNet_V2_Weights.DEFAULT if pretrained else None
+    model = mobilenet_v2(weights=weights)
 
     for param in model.features.parameters():
         param.requires_grad = False

@@ -42,6 +42,7 @@ class History:
             "plant": result["plant"],
             "disease": result["disease"],
             "confidence": result["confidence"],
+            "low_confidence": result.get("low_confidence", False),
             "top": result.get("top", []),
         }
         self.entries.insert(0, entry)

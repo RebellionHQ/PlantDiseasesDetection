@@ -1,5 +1,7 @@
 import io
+import os
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -7,6 +9,7 @@ from PIL import Image, ImageOps
 ROOT_DIR = Path(__file__).resolve().parent.parent
 MODEL_DIR = ROOT_DIR / "model"
 WEIGHTS_PATH = MODEL_DIR / "weights" / "model.pth"
+MIN_CONFIDENCE = float(os.environ.get("PLANT_MIN_CONFIDENCE", "50"))
 
 _api = None
 
@@ -16,10 +19,18 @@ def _get_api():
     if _api is None:
         if str(MODEL_DIR) not in sys.path:
             sys.path.insert(0, str(MODEL_DIR))
-        from model_api import plant_api
+        from model_api import PlantAPI
 
-        _api = plant_api
+        _api = PlantAPI(weights=str(WEIGHTS_PATH))
     return _api
+
+
+@lru_cache(maxsize=1)
+def class_names() -> tuple[str, ...]:
+    import torch
+
+    checkpoint = torch.load(WEIGHTS_PATH, map_location="cpu", weights_only=True)
+    return tuple(checkpoint["class_names"])
 
 
 def load_image(data: bytes) -> Image.Image:
@@ -51,10 +62,6 @@ def _pretty(text: str) -> str:
     return text[0].upper() + text[1:]
 
 
-def is_healthy(disease: str) -> bool:
-    return disease.strip().lower() == "healthy"
-
-
 def confidence_color(value: float) -> str:
     if value >= 75:
         return "#2F7D4F"
@@ -64,8 +71,14 @@ def confidence_color(value: float) -> str:
 
 
 def predict(image: Image.Image) -> dict:
-    raw = _get_api()(image, weights=str(WEIGHTS_PATH))
-    plant, disease = split_label(raw["class"])
+    raw = _get_api().predict(image)
+    confidence = float(raw["confidence"])
+    low_confidence = confidence < MIN_CONFIDENCE
+
+    if low_confidence:
+        plant, disease = "Unknown", "No reliable match"
+    else:
+        plant, disease = split_label(raw["class"])
 
     top = []
     for item in raw["top_results"]:
@@ -81,6 +94,7 @@ def predict(image: Image.Image) -> dict:
     return {
         "plant": plant,
         "disease": disease,
-        "confidence": float(raw["confidence"]),
+        "confidence": confidence,
+        "low_confidence": low_confidence,
         "top": top,
     }
